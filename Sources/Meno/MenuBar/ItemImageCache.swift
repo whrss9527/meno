@@ -98,9 +98,13 @@ final class ItemImageCache: ObservableObject {
         let now = self.now()
         let capturable = items.filter { $0.kind != .marker && $0.frame.width > 0 }
         let present = Set(capturable.map(\.key))
+        // A renewal cancelled below still has to happen for the window
+        // that asked for it.
+        var renew = renew
         if present != currentKeys {
             // A removed item can return under the same key. An older request
             // must not supply the artwork of its previous lifetime.
+            renew = renew || activeBatch?.isFull == true
             invalidateCapture()
             currentKeys = present
         }
@@ -141,8 +145,9 @@ final class ItemImageCache: ObservableObject {
             guard !Task.isCancelled, self.generation == current else { return }
             self.activeBatch = nil
             self.captureTask = nil
-            // Earlier captures of items still there are kept.
-            var updated = all ? [:] : self.captured.filter { self.currentKeys.contains($0.key) }
+            // Earlier captures of items still there are kept, also when a
+            // renewal cannot capture one of them this time.
+            var updated = self.captured.filter { self.currentKeys.contains($0.key) }
             for (key, image) in images where self.currentKeys.contains(key) {
                 let scale = NSScreen.main?.backingScaleFactor ?? 2
                 let size = NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)

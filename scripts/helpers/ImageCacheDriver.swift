@@ -68,7 +68,9 @@ private enum ImageCacheDriver {
         await cancelledFullCaptureDoesNotDelayRenewal()
         await cleansFailedAttemptsAndKeepsRetryThrottle()
         await reusesCompletedCapturesForThirtySeconds()
-        print("Image-cache lifecycle: 8 production-cache checks passed")
+        await renewalSurvivesAnItemChange()
+        await renewalKeepsArtworkItMisses()
+        print("Image-cache lifecycle: 10 production-cache checks passed")
     }
 
     @MainActor
@@ -225,6 +227,42 @@ private enum ImageCacheDriver {
         require(cache.captured.isEmpty && cache.attempts.isEmpty, "Removed failed keys retained state")
         await backend.finish(2)
         require(cache.captured.isEmpty && cache.attempts.isEmpty, "Cancelled retry restored failed keys")
+    }
+
+    @MainActor
+    private static func renewalSurvivesAnItemChange() async {
+        let (cache, backend, clock) = fixture()
+        let a = item("a"), b = item("b")
+        cache.refresh(for: [a, b], captureAllowed: true, renew: true)
+        await backend.waitForCall(1)
+        await backend.finish(1, images: [a.key: image(), b.key: image()])
+        clock.date.addTimeInterval(30)
+        cache.refresh(for: [a, b], captureAllowed: true, renew: true)
+        await backend.waitForCall(2)
+        // A scan without A, which does not ask for a renewal itself.
+        cache.refresh(for: [b], captureAllowed: true)
+        await backend.waitForCall(3)
+        await backend.finish(3, images: [b.key: image(red: 0)])
+        let renewed = cache.captured[b.key]
+        await backend.finish(2, images: [a.key: image(), b.key: image()])
+        require(Set(cache.captured.keys) == [b.key] && cache.captured[b.key] === renewed,
+                "An item change dropped the renewal a window asked for")
+    }
+
+    @MainActor
+    private static func renewalKeepsArtworkItMisses() async {
+        let (cache, backend, clock) = fixture()
+        let a = item("a"), b = item("b")
+        cache.refresh(for: [a, b], captureAllowed: true, renew: true)
+        await backend.waitForCall(1)
+        await backend.finish(1, images: [a.key: image(), b.key: image()])
+        let kept = cache.captured[a.key]
+        clock.date.addTimeInterval(30)
+        cache.refresh(for: [a, b], captureAllowed: true, renew: true)
+        await backend.waitForCall(2)
+        await backend.finish(2, images: [b.key: image(red: 0)])
+        require(cache.captured[a.key] === kept && cache.captured[b.key] != nil,
+                "A renewal that could not capture A dropped its artwork")
     }
 
     @MainActor
