@@ -39,6 +39,13 @@ public enum LaneDrop {
         return row.first { point.x < frames[$0].midX } ?? row.upperBound
     }
 
+    /// Whether the marker for `gap` belongs after the item before it: the
+    /// gap starts a row, and `point` is nearer the row the item ends.
+    public static func marksRowEnd(_ gap: Int, at point: CGPoint, frames: [CGRect]) -> Bool {
+        guard gap > 0, gap < frames.count, frames[gap].minX < frames[gap - 1].minX else { return false }
+        return abs(point.y - frames[gap - 1].midY) < abs(point.y - frames[gap].midY)
+    }
+
     /// `gap`, moved left past items macOS keeps in place, such as the
     /// clock: nothing can go right of those.
     public static func allowedGap(_ gap: Int, movable: [Bool]) -> Int {

@@ -36,6 +36,19 @@ final class LaneDropTests: XCTestCase {
         XCTAssertEqual(LaneDrop.gap(at: CGPoint(x: 10, y: 36), frames: frames), 3)
     }
 
+    func testMarkerStaysOnThePointersRow() {
+        // Right of the first row's last item: gap 3, which starts the second
+        // row, so the marker goes after the third item.
+        XCTAssertTrue(LaneDrop.marksRowEnd(3, at: CGPoint(x: 400, y: 15), frames: frames))
+        // Before the second row's first item: the same gap, at the row start.
+        XCTAssertFalse(LaneDrop.marksRowEnd(3, at: CGPoint(x: 10, y: 50), frames: frames))
+        // Gaps inside a row and at either end of the lane have one place.
+        XCTAssertFalse(LaneDrop.marksRowEnd(1, at: CGPoint(x: 50, y: 15), frames: frames))
+        XCTAssertFalse(LaneDrop.marksRowEnd(0, at: CGPoint(x: 10, y: 15), frames: frames))
+        XCTAssertFalse(LaneDrop.marksRowEnd(5, at: CGPoint(x: 300, y: 60), frames: frames))
+        XCTAssertFalse(LaneDrop.marksRowEnd(1, at: CGPoint(x: 50, y: 15), frames: []))
+    }
+
     func testGapInAnEmptySection() {
         XCTAssertEqual(LaneDrop.gap(at: CGPoint(x: 50, y: 50), frames: []), 0)
         XCTAssertEqual(LaneDrop.target(at: CGPoint(x: 50, y: 50), frames: [], movable: [], draggedIndex: nil), 0)
