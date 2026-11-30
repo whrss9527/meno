@@ -35,7 +35,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Python for repository checks
-        run: command -v python3 >/dev/null || (apt-get update -qq && apt-get install -y -qq python3)
+        timeout-minutes: 6
+        run: |
+          command -v python3 >/dev/null && exit 0
+          # The image has no Python, and the package mirrors are sometimes briefly unreachable.
+          for attempt in 1 2 3; do
+            apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 update -qq \
+              && apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 install -y -qq python3 && exit 0
+            sleep $((attempt * 15))
+          done
+          exit 1
       - name: Release metadata
         run: |
           scripts/check-release.sh
