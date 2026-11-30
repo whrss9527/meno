@@ -447,6 +447,9 @@ public struct RuleEvaluator: Sendable {
     /// Since when the rules whose conditions changed have waited for their
     /// minimum duration, by rule.
     public private(set) var changedSince: [UUID: Date] = [:]
+    /// Rules ``forget(_:)`` was called for: the next known match applies at
+    /// once, even after updates that could not tell.
+    private var forgotten: Set<UUID> = []
 
     public init() {}
 
@@ -457,15 +460,17 @@ public struct RuleEvaluator: Sendable {
     public mutating func update(rules: [AutomationRule], context: RuleContext, now: Date = Date()) -> [RuleTransition] {
         var nowActive: Set<UUID> = []
         var waiting: [UUID: Date] = [:]
+        var stillForgotten: Set<UUID> = []
         for rule in rules {
             let wasActive = activeRuleIDs.contains(rule.id)
             guard let status = rule.matchStatus(context) else {
                 if wasActive { nowActive.insert(rule.id) }
                 // Unobserved time does not count towards a pending minimum duration.
+                if forgotten.contains(rule.id) { stillForgotten.insert(rule.id) }
                 continue
             }
             var isActive = status
-            if isActive != wasActive, rule.isEnabled, rule.minimumDuration > 0 {
+            if isActive != wasActive, rule.isEnabled, rule.minimumDuration > 0, !forgotten.contains(rule.id) {
                 let since = changedSince[rule.id] ?? now
                 if now.timeIntervalSince(since) < rule.minimumDuration {
                     waiting[rule.id] = since
@@ -485,6 +490,7 @@ public struct RuleEvaluator: Sendable {
         }
         activeRuleIDs = nowActive
         changedSince = waiting
+        forgotten = stillForgotten
         return transitions
     }
 
@@ -499,6 +505,7 @@ public struct RuleEvaluator: Sendable {
     public mutating func reset() {
         activeRuleIDs = []
         changedSince = [:]
+        forgotten = []
     }
 
     /// Forgets that a rule is active, so the next update activates it again
@@ -506,6 +513,7 @@ public struct RuleEvaluator: Sendable {
     /// does at once: its conditions did not just change.
     public mutating func forget(_ id: UUID) {
         activeRuleIDs.remove(id)
-        changedSince[id] = .distantPast
+        changedSince[id] = nil
+        forgotten.insert(id)
     }
 }
