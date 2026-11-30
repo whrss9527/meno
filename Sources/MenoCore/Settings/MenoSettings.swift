@@ -75,9 +75,12 @@ public struct MenoSettings: Codable, Equatable, Sendable {
     public static func decode(from data: Data) throws -> MenoSettings {
         var settings = try TolerantJSON.decode(MenoSettings.self, from: data, defaults: MenoSettings(), mergeDisjointObjects: true)
         let decoder = TolerantJSON.makeDecoder()
-        let original = try decoder.decode(SettingsJSON.self, from: data)
-        let known = try decoder.decode(SettingsJSON.self, from: TolerantJSON.makeEncoder().encode(settings))
-        settings.preservedFields = SettingsPreservation(original: original, known: known)
+        // Fields kept for later versions must not make the settings
+        // unreadable when one holds a value they cannot represent.
+        if let original = try? decoder.decode(SettingsJSON.self, from: data),
+           let known = try? decoder.decode(SettingsJSON.self, from: TolerantJSON.makeEncoder().encode(settings)) {
+            settings.preservedFields = SettingsPreservation(original: original, known: known)
+        }
         return settings
     }
 

@@ -67,6 +67,27 @@ final class SettingsPreservationTests: XCTestCase {
         XCTAssertEqual(removed[0]["futureColor"] as? String, "blue")
     }
 
+    func testNumbersOutsideDecimalRangeDoNotMakeSettingsUnreadable() throws {
+        var settings = MenoSettings()
+        settings.rules = [AutomationRule(name: "Long", conditions: [.onBattery], action: .zen)]
+        var raw = try object(settings)
+        var rules = try XCTUnwrap(raw["rules"] as? [[String: Any]])
+        rules[0]["minimumDuration"] = 1e300
+        raw["rules"] = rules
+        raw["future"] = ["epsilon": 1e300]
+        let loaded = try MenoSettings.decode(from: JSONSerialization.data(withJSONObject: raw))
+        XCTAssertEqual(loaded.rules.first?.minimumDuration, 1e300)
+        let saved = try object(loaded)
+        XCTAssertEqual((saved["future"] as? [String: Any])?["epsilon"] as? Double, 1e300)
+
+        // A number that underflows even a Double keeps the settings readable.
+        let text = try XCTUnwrap(String(data: settings.encoded(), encoding: .utf8))
+        let tiny = "{\"future\":{\"epsilon\":1e-400}," + text.drop { $0 != "\"" }
+        let rescued = try MenoSettings.decode(from: Data(tiny.utf8))
+        XCTAssertEqual(rescued.rules.map(\.name), ["Long"])
+        XCTAssertNoThrow(try rescued.encoded())
+    }
+
     func testUnsupportedRulesStayInertAndTheirOriginalJSONSurvivesSaving() throws {
         var settings = MenoSettings()
         settings.rules = [AutomationRule(name: "Known", conditions: [.offline], action: .revealHidden)]
