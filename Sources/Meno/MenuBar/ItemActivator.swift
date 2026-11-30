@@ -37,21 +37,22 @@ final class ItemActivator {
             return
         }
         guard !Task.isCancelled else { return }
-        var activationStarted = false
+        // The section the activation reveal shows, once one started.
+        var revealed: ItemSection?
         var watchesMenu = false
         defer {
-            if activationStarted, !watchesMenu { model.reveal.endActivation() }
+            if revealed != nil, !watchesMenu { model.reveal.endActivation() }
         }
         var isReachable = true
-        if target.section != .visible || model.isZenActive {
-            model.reveal.revealForActivation(of: target.section)
-            activationStarted = true
+        if needsReveal(target.section) {
+            revealed = reveal(target.section, beyond: revealed)
             // A hidden status item can report success without showing its
             // menu, so wait until macOS has laid it out on screen.
             isReachable = await reachableFrame(of: element) != nil
         }
         guard !Task.isCancelled else { return }
         let action = click == .secondary ? AX.Action.showMenu : AX.Action.press
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         var result = await press(action, on: element)
         if result == .invalidUIElement, !Task.isCancelled {
             await model.inventory.refresh()
@@ -61,20 +62,18 @@ final class ItemActivator {
             }
             target = current
             element = currentElement
-            if activationStarted { isReachable = await reachableFrame(of: element) != nil }
+            // The new element may sit in another section.
+            if needsReveal(target.section) { revealed = reveal(target.section, beyond: revealed) }
+            if revealed != nil { isReachable = await reachableFrame(of: element) != nil }
             guard !Task.isCancelled else { return }
             result = await press(action, on: element)
         }
         var opened = result == .success || result == .cannotComplete
         if opened, !isReachable {
-            opened = WindowCapture.hasOpenPopup(ownedBy: target.pid, menuBarStrips: ScreenGeometry.menuBarStrips)
-                || NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+            opened = await showsInterface(of: target.pid, frontmostBefore: frontmost)
         }
         if !opened, !Task.isCancelled {
-            if !activationStarted {
-                model.reveal.revealForActivation(of: target.section)
-                activationStarted = true
-            }
+            revealed = reveal(target.section, beyond: revealed)
             if let frame = await reachableFrame(of: element), !Task.isCancelled {
                 lastClick = Date()
                 opened = EventSynthesizer.click(at: CGPoint(x: frame.midX, y: frame.midY), secondary: click == .secondary)
@@ -83,7 +82,7 @@ final class ItemActivator {
         if opened {
             model.recordItemUse(target, source: source)
             model.changes.markSeen([target.key])
-            if activationStarted {
+            if revealed != nil {
                 model.reveal.endActivation(watching: target.pid)
             } else {
                 model.reveal.holdUntilMenuCloses(ownedBy: target.pid)
@@ -91,6 +90,38 @@ final class ItemActivator {
             watchesMenu = true
         } else if !Task.isCancelled {
             model.toasts.show(String(localized: "\(item.displayName) could not be opened."), symbol: "exclamationmark.triangle.fill")
+        }
+    }
+
+    private func needsReveal(_ section: ItemSection) -> Bool {
+        section != .visible || model.isZenActive
+    }
+
+    /// Starts the activation reveal for `section`, or widens one that shows
+    /// less, and returns the section the reveal shows now.
+    private func reveal(_ section: ItemSection, beyond revealed: ItemSection?) -> ItemSection {
+        guard let revealed else {
+            model.reveal.revealForActivation(of: section)
+            return section
+        }
+        let order = ItemSection.allCases
+        guard let wanted = order.firstIndex(of: section), let shown = order.firstIndex(of: revealed),
+              wanted > shown else { return revealed }
+        model.reveal.extendActivation(to: section)
+        return section
+    }
+
+    /// Whether the item's app showed a menu, popover or window after a press
+    /// that reported success. The popup can appear a moment after the press
+    /// returns, and an app that was already in front proves nothing.
+    private func showsInterface(of pid: pid_t, frontmostBefore: pid_t?) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(500))
+        while true {
+            if WindowCapture.hasOpenPopup(ownedBy: pid, menuBarStrips: ScreenGeometry.menuBarStrips) { return true }
+            if frontmostBefore != pid, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
+            guard !Task.isCancelled, clock.now < deadline else { return false }
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
     }
 

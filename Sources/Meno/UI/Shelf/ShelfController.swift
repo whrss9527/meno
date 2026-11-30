@@ -28,6 +28,9 @@ final class ShelfController: ObservableObject {
     private var panel: FloatingPanel?
     private var presentedTrigger: RevealTrigger?
     private var hideTask: Task<Void, Never>?
+    /// Set by ``hide(after:)``, as for changed items; cleared when the Shelf
+    /// opens again.
+    private var requestedHideDelay: TimeInterval?
     private var pointerExitTask: Task<Void, Never>?
     private var layoutTask: Task<Void, Never>?
     private var pointerVisited = false
@@ -125,6 +128,7 @@ final class ShelfController: ObservableObject {
     private func present(includeStash: Bool, trigger: RevealTrigger, takesKeyboard: Bool) {
         hideTask?.cancel()
         hideTask = nil
+        requestedHideDelay = nil
         model.quickOpen.hide()
         includesStash = includeStash
         presentedTrigger = trigger
@@ -173,16 +177,31 @@ final class ShelfController: ObservableObject {
     }
 
     func settingsChanged() {
-        hideTask?.cancel()
-        hideTask = nil
         pointerExitTask?.cancel()
         pointerExitTask = nil
-        guard isVisible, model.settings.reveal.autoRehide || presentedTrigger == .hover else { return }
-        hide(after: max(model.settings.reveal.rehideDelay, 0.2))
+        restartHideTimer()
+    }
+
+    /// Starts the hide timer over, keeping a time the opener asked for.
+    private func restartHideTimer() {
+        hideTask?.cancel()
+        hideTask = nil
+        guard isVisible else { return }
+        if let requestedHideDelay {
+            scheduleHide(after: requestedHideDelay)
+        } else if model.settings.reveal.autoRehide || presentedTrigger == .hover {
+            scheduleHide(after: max(model.settings.reveal.rehideDelay, 0.2))
+        }
     }
 
     /// Hides the Shelf after a while, unless the pointer is on it then.
+    /// The time holds for this presentation.
     func hide(after seconds: TimeInterval) {
+        requestedHideDelay = seconds
+        scheduleHide(after: seconds)
+    }
+
+    private func scheduleHide(after seconds: TimeInterval) {
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
@@ -237,7 +256,7 @@ final class ShelfController: ObservableObject {
         // Keys typed into Settings or Quick Open are not for the Shelf.
         guard isVisible, let panel, event.window === panel else { return false }
         guard openMenus == 0 else { return false }
-        settingsChanged()
+        restartHideTimer()
         switch event.keyCode {
         case 0x35: // escape
             hide()

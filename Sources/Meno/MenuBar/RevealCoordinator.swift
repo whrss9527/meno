@@ -271,6 +271,13 @@ final class RevealCoordinator: ObservableObject {
         }
     }
 
+    /// Shows `section` too during an activation that began for a section
+    /// showing less, without starting another activation.
+    func extendActivation(to section: ItemSection) {
+        guard state.activations > 0, section != .visible else { return }
+        reveal(all: section == .stash, trigger: .activation)
+    }
+
     /// Ends a reveal started with ``revealForActivation(of:)`` once the
     /// app that owns `pid` no longer shows a menu or popover.
     func endActivation(watching pid: pid_t) {

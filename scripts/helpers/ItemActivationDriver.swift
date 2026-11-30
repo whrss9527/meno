@@ -48,7 +48,15 @@ enum ScreenGeometry {
 @MainActor
 enum WindowCapture {
     static var popupIsOpen = false
-    static func hasOpenPopup(ownedBy pid: pid_t, menuBarStrips: [CGRect]) -> Bool { popupIsOpen }
+    /// The popup appears from this many checks on, like a popover that
+    /// shows a moment after the press returns.
+    static var popupAfterChecks: Int?
+    static var popupChecks = 0
+    static func hasOpenPopup(ownedBy pid: pid_t, menuBarStrips: [CGRect]) -> Bool {
+        popupChecks += 1
+        if let popupAfterChecks, popupChecks >= popupAfterChecks { return true }
+        return popupIsOpen
+    }
 }
 
 @MainActor
@@ -102,6 +110,11 @@ final class AppModel {
             state.beginActivation()
             state.reveal(all: section == .stash)
         }
+        var extensions: [ItemSection] = []
+        func extendActivation(to section: ItemSection) {
+            extensions.append(section)
+            state.reveal(all: section == .stash)
+        }
         func holdUntilMenuCloses(ownedBy pid: pid_t) {
             hold()
             watches += 1
@@ -142,6 +155,8 @@ enum ItemActivationDriver {
         MenuBarScanner.calls = 0
         EventSynthesizer.clicks = []
         WindowCapture.popupIsOpen = false
+        WindowCapture.popupAfterChecks = nil
+        WindowCapture.popupChecks = 0
         let model = AppModel()
         let item = MenuBarItem(element: AXUIElementCreateApplication(42), section: .visible)
         model.inventory.current = item
@@ -249,6 +264,60 @@ enum ItemActivationDriver {
             check(AX.elements.isEmpty && model.inventory.refreshes == 1 && model.toasts.messages.count == 1,
                   "Missing inventory item was not refreshed or reported")
         }
+        do {
+            let (model, activator, original) = fixture()
+            var item = original
+            item.section = .stash
+            model.inventory.current = item
+            AX.results = [.success]
+            WindowCapture.popupAfterChecks = 3
+            await activator.open(item, source: .shelf)
+            check(model.uses == 1 && model.toasts.messages.isEmpty && EventSynthesizer.clicks.isEmpty,
+                  "A popover that appeared just after the press was reported as a failure")
+            check(model.reveal.watches == 1 && model.reveal.failures == 0, "Late popup did not keep its activation")
+        }
+        do {
+            let (model, activator, original) = fixture()
+            var item = original
+            item.section = .stash
+            item.pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 42
+            model.inventory.current = item
+            AX.results = [.success]
+            await activator.open(item, source: .shelf)
+            check(model.uses == 0 && model.toasts.messages.count == 1 && model.reveal.state.holds == 0,
+                  "An app that was already in front counted as an opened item")
+        }
+        do {
+            let (model, activator, item) = fixture()
+            var moved = item
+            moved.section = .stash
+            moved.element = AXUIElementCreateApplication(45)
+            model.inventory.refreshed = moved
+            AX.results = [.invalidUIElement, .success]
+            MenuBarScanner.frames = [CGRect(x: 600, y: 0, width: 24, height: 24)]
+            await activator.open(item, source: .shelf)
+            check(model.reveal.expansions == 1 && model.reveal.state.visibility == .revealedAll
+                  && CFEqual(AX.elements[1], moved.element!), "A replacement in the Stash was pressed without showing it")
+            check(model.uses == 1 && model.reveal.watches == 1, "Moved replacement did not finish its activation")
+        }
+        do {
+            let (model, activator, original) = fixture()
+            var item = original
+            item.section = .hidden
+            model.inventory.current = item
+            var moved = item
+            moved.section = .stash
+            moved.element = AXUIElementCreateApplication(46)
+            model.inventory.refreshed = moved
+            AX.results = [.invalidUIElement, .success]
+            MenuBarScanner.frames = [CGRect(x: 600, y: 0, width: 24, height: 24),
+                                     CGRect(x: 640, y: 0, width: 24, height: 24)]
+            await activator.open(item, source: .shelf)
+            check(model.reveal.expansions == 1 && model.reveal.extensions == [.stash]
+                  && model.reveal.state.visibility == .revealedAll && model.reveal.state.activations == 1,
+                  "The Hidden reveal was not widened once for a replacement in the Stash")
+            check(model.uses == 1, "Widened replacement was not opened")
+        }
         for cancel in [false, true] {
             let (model, activator, item) = fixture()
             AX.pauses = true
@@ -264,6 +333,6 @@ enum ItemActivationDriver {
             check(model.reveal.expansions == 0, "Cancelled or duplicate action expanded the menu bar")
             if cancel { check(model.reveal.state.holds == 0 && model.uses == 0, "Cancelled action leaked a hold") }
         }
-        print("Item activation: 14 production-flow checks passed without external mouse or AX events")
+        print("Item activation: 18 production-flow checks passed without external mouse or AX events")
     }
 }
