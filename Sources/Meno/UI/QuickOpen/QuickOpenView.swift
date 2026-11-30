@@ -81,23 +81,28 @@ struct QuickOpenView: View {
                             controller.selection = index
                             controller.activateSelection(secondary: false)
                         } label: {
-                            switch result {
-                            case .item(let item):
-                                QuickOpenRow(
-                                    item: item,
-                                    image: images.image(for: item),
-                                    isSelected: index == controller.selection,
-                                    shortcut: index < 9 ? index + 1 : nil,
-                                    uses: model.usage.usage(of: item.key)?.total ?? 0,
-                                    isChanged: changes.changedItems.contains(item.key)
-                                )
-                            case .command(let command):
-                                QuickCommandRow(
-                                    command: command,
-                                    isSelected: index == controller.selection,
-                                    shortcut: index < 9 ? index + 1 : nil
-                                )
+                            Group {
+                                switch result {
+                                case .item(let item):
+                                    QuickOpenRow(
+                                        item: item,
+                                        image: images.image(for: item),
+                                        isSelected: index == controller.selection,
+                                        shortcut: index < 9 ? index + 1 : nil,
+                                        uses: model.usage.usage(of: item.key)?.total ?? 0,
+                                        isChanged: changes.changedItems.contains(item.key)
+                                    )
+                                case .command(let command):
+                                    QuickCommandRow(
+                                        command: command,
+                                        isSelected: index == controller.selection,
+                                        shortcut: index < 9 ? index + 1 : nil
+                                    )
+                                }
                             }
+                            // A plain button takes clicks only where its label
+                            // draws, and unselected rows have a clear background.
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .id(result.id)
