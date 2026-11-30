@@ -144,9 +144,13 @@ final class RevealCoordinator: ObservableObject {
     }
 
     func release() {
-        state.release()
+        let restore = state.release()
         if holds == 0 {
             scheduleRehide()
+        }
+        // An activation that ended during this hold folds back now.
+        if let restore {
+            scheduleRehide(after: 0.8, force: restore == .collapsed)
         }
     }
 

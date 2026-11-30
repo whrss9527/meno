@@ -153,7 +153,9 @@ final class ShelfController: ObservableObject {
         pointerVisited = pointerIsInside
         layoutTask?.cancel()
         layoutTask = Task { [weak self] in
-            await Task.yield()
+            // SwiftUI measures the new content after this turn of the run
+            // loop, and the panel no longer fades in over the first size.
+            try? await Task.sleep(nanoseconds: 30_000_000)
             guard !Task.isCancelled else { return }
             self?.layout()
         }
@@ -253,7 +255,8 @@ final class ShelfController: ObservableObject {
     /// and Tab pick an item, typing the start of its name picks it too, and
     /// Return opens it (⌘Return for its secondary menu).
     private func handleKey(_ event: NSEvent) -> Bool {
-        // Keys typed into Settings or Quick Open are not for the Shelf.
+        // Keys typed into Settings or Quick Open do not pick items here;
+        // Escape there goes to handleExternalKey.
         guard isVisible, let panel, event.window === panel else { return false }
         guard openMenus == 0 else { return false }
         restartHideTimer()
@@ -349,7 +352,7 @@ final class ShelfController: ObservableObject {
             try? await Task.sleep(nanoseconds: 600_000_000)
             guard let self, !Task.isCancelled else { return }
             self.pointerExitTask = nil
-            if !self.pointerIsInside, self.openMenus == 0, !self.menuIsOpen() { self.hide() }
+            if !self.pointerIsInside, self.openMenus == 0, !self.model.reveal.isHolding, !self.menuIsOpen() { self.hide() }
         }
     }
 
