@@ -35,6 +35,30 @@ final class SettingsImportTests: XCTestCase {
         XCTAssertEqual(imported.settings.rules.map(\.isEnabled), [true, false])
     }
 
+    func testImportTurnsOffRulesThisVersionCannotRead() throws {
+        var settings = MenoSettings()
+        settings.rules = [AutomationRule(name: "Battery", conditions: [.onBattery], action: .zen)]
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: settings.encoded()) as? [String: Any])
+        var rules = try XCTUnwrap(raw["rules"] as? [[String: Any]])
+        var future = rules[0]
+        future["id"] = UUID().uuidString
+        future["name"] = "Future"
+        future["isEnabled"] = true
+        future["conditions"] = [["futureCondition": ["flag": true]]]
+        rules.append(future)
+        raw["rules"] = rules
+        let imported = try SettingsImport(data: JSONSerialization.data(withJSONObject: raw))
+        XCTAssertTrue(imported.turnedOffCommands)
+        XCTAssertEqual(imported.settings.rules.map(\.isEnabled), [true])
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: imported.settings.encoded()) as? [String: Any])
+        let savedRules = try XCTUnwrap(saved["rules"] as? [[String: Any]])
+        XCTAssertEqual(savedRules.map { $0["name"] as? String }, ["Battery", "Future"])
+        XCTAssertEqual(savedRules[1]["isEnabled"] as? Bool, false)
+        XCTAssertNotNil(savedRules[1]["conditions"])
+        // Without unreadable rules that are on, nothing is reported.
+        XCTAssertFalse(try SettingsImport(data: imported.settings.encoded()).turnedOffCommands)
+    }
+
     func testImportRefusesOtherFiles() throws {
         XCTAssertThrowsError(try SettingsImport(data: Data("{}".utf8))) { error in
             XCTAssertEqual(error as? MenoSettings.ImportError, .notSettings)

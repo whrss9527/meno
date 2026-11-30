@@ -107,6 +107,12 @@ public struct MenoSettings: Codable, Equatable, Sendable {
         return try decode(from: data)
     }
 
+    /// Turns off the rules this version cannot read, kept for a later one,
+    /// and returns whether one of them was on.
+    mutating func disableUnreadableRules() -> Bool {
+        preservedFields.disableUnreadableRecords(in: "rules")
+    }
+
     /// Encodes settings as pretty-printed JSON with stable key order.
     public func encoded() throws -> Data {
         let encoder = TolerantJSON.makeEncoder()

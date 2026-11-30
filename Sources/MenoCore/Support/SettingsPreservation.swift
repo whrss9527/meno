@@ -82,6 +82,22 @@ struct SettingsPreservation: Equatable, Sendable {
         }
     }
 
+    /// Turns off the records of `key` that this version could not read, and
+    /// returns whether one of them was on.
+    mutating func disableUnreadableRecords(in key: String) -> Bool {
+        guard var records = children[key] else { return false }
+        var changed = false
+        for index in records.elements.indices {
+            guard case .object(var fields)? = records.elements[index].opaque,
+                  fields["isEnabled"] != .bool(false) else { continue }
+            fields["isEnabled"] = .bool(false)
+            records.elements[index].opaque = .object(fields)
+            changed = true
+        }
+        children[key] = records
+        return changed
+    }
+
     func merging(into known: SettingsJSON) -> SettingsJSON {
         switch known {
         case .object(let known):
