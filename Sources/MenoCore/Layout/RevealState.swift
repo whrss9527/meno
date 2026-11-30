@@ -20,12 +20,17 @@ public struct RevealState: Equatable, Sendable {
     public init(visibility: SectionVisibility = .collapsed) { self.visibility = visibility }
 
     public mutating func reveal(all: Bool, userInitiated: Bool = false) {
-        visibility = all || visibility == .revealedAll ? .revealedAll : .revealed
+        visibility = Self.revealing(visibility, all: all)
         if userInitiated {
-            let requested: SectionVisibility = all ? .revealedAll : .revealed
-            if layoutSessions > 0 { visibilityBeforeLayout = requested }
-            if activations > 0 { visibilityBeforeActivation = requested }
+            // The saved visibility follows the same rule, so showing Hidden
+            // during a move or an activation keeps Show All.
+            if layoutSessions > 0 { visibilityBeforeLayout = Self.revealing(visibilityBeforeLayout, all: all) }
+            if activations > 0 { visibilityBeforeActivation = Self.revealing(visibilityBeforeActivation ?? .collapsed, all: all) }
         }
+    }
+
+    private static func revealing(_ visibility: SectionVisibility, all: Bool) -> SectionVisibility {
+        all || visibility == .revealedAll ? .revealedAll : .revealed
     }
 
     /// A collapse requested during a move is applied once the last session ends.

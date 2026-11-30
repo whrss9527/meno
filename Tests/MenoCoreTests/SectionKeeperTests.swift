@@ -130,6 +130,23 @@ final class SectionKeeperTests: XCTestCase {
         XCTAssertEqual(restarted.observe([seen(dropbox, .visible)], at: now, includesStash: true).count, 1)
     }
 
+    func testAMoveAfterTheRetriesCountsAgain() {
+        var keeper = SectionKeeper()
+        _ = keeper.observe([seen(dropbox, .hidden)], at: now, includesStash: true)
+        for round in 0..<SectionKeeper.putBackLimit {
+            _ = keeper.observe([], at: now, includesStash: true)
+            _ = keeper.observe([seen(dropbox, .visible, process: Int32(200 + round))], at: now, includesStash: true)
+            keeper.didPutBack(dropbox)
+        }
+        _ = keeper.observe([], at: now, includesStash: true)
+        XCTAssertEqual(keeper.observe([seen(dropbox, .visible, process: 900)], at: now, includesStash: true), [])
+        // The person drags the item while its app keeps running.
+        XCTAssertEqual(keeper.observe([seen(dropbox, .stash, process: 900)], at: now, includesStash: true), [])
+        XCTAssertEqual(keeper.memory[dropbox.rawValue]?.section, .stash)
+        var restarted = SectionKeeper(memory: keeper.memory)
+        XCTAssertEqual(restarted.observe([seen(dropbox, .stash)], at: now, includesStash: true), [])
+    }
+
     func testOnlySteadyKeysAreKept() {
         var keeper = SectionKeeper()
         let first = MenuItemKey(owner: "com.example.multi", token: "idx:0")

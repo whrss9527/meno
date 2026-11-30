@@ -82,6 +82,17 @@ final class RevealStateTests: XCTestCase {
         }
     }
 
+    func testShowingHiddenDuringAMoveKeepsShowAll() {
+        var state = RevealState(visibility: .revealedAll)
+        _ = state.beginLayoutSession()
+        state.reveal(all: false, userInitiated: true)
+        XCTAssertEqual(state.endLayoutSession(), .restore(.revealedAll))
+        XCTAssertEqual(state.visibility, .revealedAll)
+        state.beginActivation()
+        state.reveal(all: false, userInitiated: true)
+        XCTAssertEqual(state.endActivation(), .revealedAll)
+    }
+
     func testUserRevealOverridesTheActivationSnapshotToo() {
         var state = RevealState()
         state.beginActivation()
