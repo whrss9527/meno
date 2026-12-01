@@ -64,6 +64,9 @@ metadata_args=()
 if [[ "${UNIVERSAL:-0}" == "1" ]]; then metadata_args=(--universal); fi
 python3 scripts/app-intents.py extract "$APP" "$INTENTS_WORK" --configuration "$CONFIG" ${metadata_args[@]+"${metadata_args[@]}"}
 
+APP="$APP" VERSION="$VERSION" BUILD_NUMBER="$BUILD_NUMBER" SIGN_IDENTITY="$SIGN_IDENTITY" \
+  bash scripts/build-widgets.sh
+
 echo "==> Signing with identity: $SIGN_IDENTITY"
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
   codesign --force --options runtime --timestamp=none --sign - "$APP"
@@ -74,6 +77,6 @@ else
   fi
   codesign --force --options runtime --timestamp ${keychain_args[@]+"${keychain_args[@]}"} --sign "$SIGN_IDENTITY" "$APP"
 fi
-codesign --verify --strict "$APP"
+codesign --verify --deep --strict "$APP"
 
 echo "==> Done: $APP"

@@ -13,3 +13,14 @@
 "Set Zen Mode" = "Set Zen Mode";
 "This saved scene no longer exists. Choose another scene." = "This saved scene no longer exists. Choose another scene.";
 "Turn Meno's Zen mode on or off and return its current state." = "Turn Meno's Zen mode on or off and return its current state.";
+/* Widgets. */
+"Apply a scene, show or hide icons, or turn Zen on and off." = "Apply a scene, show or hide icons, or turn Zen on and off.";
+"Configure scenes" = "Configure scenes";
+"First scene name" = "First scene name";
+"Second scene name" = "Second scene name";
+"Hide icons" = "Hide icons";
+"Show icons" = "Show icons";
+"Menu bar actions" = "Menu bar actions";
+"Zen off" = "Zen off";
+"Zen on" = "Zen on";
+"Meno" = "Meno";

@@ -694,3 +694,14 @@
 "Set Zen Mode" = "设置禅模式";
 "This saved scene no longer exists. Choose another scene." = "此场景已不存在。请选择另一个场景。";
 "Turn Meno's Zen mode on or off and return its current state." = "开启或关闭 Meno 的禅模式，并返回当前状态。";
+/* Widgets. */
+"Apply a scene, show or hide icons, or turn Zen on and off." = "应用场景、显示或隐藏图标，或开启和关闭禅模式。";
+"Configure scenes" = "设置场景";
+"First scene name" = "第一个场景名称";
+"Second scene name" = "第二个场景名称";
+"Hide icons" = "隐藏图标";
+"Show icons" = "显示图标";
+"Menu bar actions" = "菜单栏快捷操作";
+"Zen off" = "关闭禅模式";
+"Zen on" = "开启禅模式";
+"Meno" = "Meno";
