@@ -16,16 +16,25 @@ public struct RevealState: Equatable, Sendable {
     public private(set) var activations = 0
     private var visibilityBeforeLayout: SectionVisibility = .collapsed
     private var visibilityBeforeActivation: SectionVisibility?
+    /// What the last activation had to restore when another hold was still
+    /// active; ``release()`` hands it over once the holds end.
+    private var restoreAfterHolds: SectionVisibility?
 
     public init(visibility: SectionVisibility = .collapsed) { self.visibility = visibility }
 
     public mutating func reveal(all: Bool, userInitiated: Bool = false) {
-        visibility = all || visibility == .revealedAll ? .revealedAll : .revealed
+        visibility = Self.revealing(visibility, all: all)
         if userInitiated {
-            let requested: SectionVisibility = all ? .revealedAll : .revealed
-            if layoutSessions > 0 { visibilityBeforeLayout = requested }
-            if activations > 0 { visibilityBeforeActivation = requested }
+            // The saved visibility follows the same rule, so showing Hidden
+            // during a move or an activation keeps Show All.
+            if layoutSessions > 0 { visibilityBeforeLayout = Self.revealing(visibilityBeforeLayout, all: all) }
+            if activations > 0 { visibilityBeforeActivation = Self.revealing(visibilityBeforeActivation ?? .collapsed, all: all) }
+            if let restore = restoreAfterHolds { restoreAfterHolds = Self.revealing(restore, all: all) }
         }
+    }
+
+    private static func revealing(_ visibility: SectionVisibility, all: Bool) -> SectionVisibility {
+        all || visibility == .revealedAll ? .revealedAll : .revealed
     }
 
     /// A collapse requested during a move is applied once the last session ends.
@@ -36,29 +45,46 @@ public struct RevealState: Equatable, Sendable {
             return false
         }
         visibility = .collapsed
+        restoreAfterHolds = nil
         return true
     }
 
     public mutating func hold() { holds += 1 }
-    public mutating func release() { holds = max(holds - 1, 0) }
+
+    /// Ends a hold. The last one returns what an activation that ended
+    /// during the hold had to restore.
+    @discardableResult
+    public mutating func release() -> SectionVisibility? {
+        holds = max(holds - 1, 0)
+        guard holds == 0, activations == 0, layoutSessions == 0, let restore = restoreAfterHolds else { return nil }
+        restoreAfterHolds = nil
+        return restore
+    }
 
     public mutating func beginActivation() {
-        if activations == 0 { visibilityBeforeActivation = visibility }
+        if activations == 0 {
+            // A restore still waiting for holds to end stays the target.
+            visibilityBeforeActivation = restoreAfterHolds ?? visibility
+            restoreAfterHolds = nil
+        }
         activations += 1
         hold()
         zenLifts += 1
     }
 
-    /// The final activation's previous visibility, when no other hold remains.
+    /// The final activation's previous visibility, when no other hold
+    /// remains; otherwise ``release()`` returns it later.
     public mutating func endActivation() -> SectionVisibility? {
         guard activations > 0 else { return nil }
         activations -= 1
         zenLifts = max(zenLifts - 1, 0)
-        release()
+        holds = max(holds - 1, 0)
         guard activations == 0 else { return nil }
         let restore = visibilityBeforeActivation
         visibilityBeforeActivation = nil
-        return holds == 0 ? restore : nil
+        guard holds > 0 else { return restore }
+        restoreAfterHolds = restore
+        return nil
     }
 
     /// Only the outermost session owns a hold and a Zen lift.
@@ -82,12 +108,14 @@ public struct RevealState: Equatable, Sendable {
         layoutSessions -= 1
         guard layoutSessions == 0 else { return nil }
         zenLifts = max(zenLifts - 1, 0)
-        release()
+        holds = max(holds - 1, 0)
         if holds > 0 {
             if activations > 0, visibilityBeforeLayout == .collapsed { visibilityBeforeActivation = .collapsed }
             if activations == 0, visibilityBeforeLayout == .revealed { visibility = .revealed }
             return .held
         }
+        // The session's own restore replaces one an activation left.
+        restoreAfterHolds = nil
         if visibilityBeforeLayout == .revealed { visibility = .revealed }
         return .restore(visibilityBeforeLayout)
     }

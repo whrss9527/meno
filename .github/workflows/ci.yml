@@ -96,6 +96,10 @@ jobs:
         timeout-minutes: 3
         run: scripts/check-image-cache.sh
 
+      - name: Item activation
+        timeout-minutes: 3
+        run: scripts/check-item-activation.sh
+
       - name: Command-check cancellation
         timeout-minutes: 3
         run: scripts/check-command-checks.sh

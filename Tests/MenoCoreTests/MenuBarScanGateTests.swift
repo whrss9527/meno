@@ -30,4 +30,25 @@ final class MenuBarScanGateTests: XCTestCase {
         gate.scanned(before: [], after: [])
         XCTAssertFalse(gate.needsScan([]))
     }
+
+    func testUnchangedWindowsAreRescannedAfterTwoMinutes() {
+        var gate = MenuBarScanGate()
+        let start = ContinuousClock().now
+        let snapshot: MenuBarScanGate.Snapshot = [window(), window(3, pid: 4)]
+        gate.scanned(before: snapshot, after: snapshot, at: start)
+        XCTAssertFalse(gate.needsScan(snapshot, at: start.advanced(by: .seconds(119))))
+        XCTAssertTrue(gate.needsScan(snapshot, at: start.advanced(by: .seconds(120))))
+        // Skipped scans do not extend the result's lifetime.
+        XCTAssertTrue(gate.needsScan(snapshot, at: start.advanced(by: .seconds(140))))
+        gate.scanned(before: snapshot, after: snapshot, at: start.advanced(by: .seconds(140)))
+        XCTAssertFalse(gate.needsScan(snapshot, at: start.advanced(by: .seconds(141))))
+    }
+
+    func testEmptySnapshotAlsoExpires() {
+        var gate = MenuBarScanGate()
+        let start = ContinuousClock().now
+        gate.scanned(before: [], after: [], at: start)
+        XCTAssertFalse(gate.needsScan([], at: start.advanced(by: .seconds(119))))
+        XCTAssertTrue(gate.needsScan([], at: start.advanced(by: .seconds(120))))
+    }
 }

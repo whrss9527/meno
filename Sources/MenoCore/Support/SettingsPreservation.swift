@@ -3,6 +3,8 @@ import Foundation
 /// JSON values retained without interpreting features this version does not know.
 enum SettingsJSON: Codable, Equatable, Sendable {
     case null, bool(Bool), string(String), integer(Int64), unsigned(UInt64), number(Decimal)
+    /// Numbers outside Decimal's range, such as 1e300.
+    case double(Double)
     case array([SettingsJSON]), object([String: SettingsJSON])
 
     init(from decoder: Decoder) throws {
@@ -13,6 +15,7 @@ enum SettingsJSON: Codable, Equatable, Sendable {
         else if let v = try? c.decode(Int64.self) { self = .integer(v) }
         else if let v = try? c.decode(UInt64.self) { self = .unsigned(v) }
         else if let v = try? c.decode(Decimal.self) { self = .number(v) }
+        else if let v = try? c.decode(Double.self) { self = .double(v) }
         else if let v = try? c.decode([SettingsJSON].self) { self = .array(v) }
         else { self = .object(try c.decode([String: SettingsJSON].self)) }
     }
@@ -26,6 +29,7 @@ enum SettingsJSON: Codable, Equatable, Sendable {
         case .integer(let v): try c.encode(v)
         case .unsigned(let v): try c.encode(v)
         case .number(let v): try c.encode(v)
+        case .double(let v): try c.encode(v)
         case .array(let v): try c.encode(v)
         case .object(let v): try c.encode(v)
         }
@@ -80,6 +84,22 @@ struct SettingsPreservation: Equatable, Sendable {
             }
         default: break
         }
+    }
+
+    /// Turns off the records of `key` that this version could not read, and
+    /// returns whether one of them was on.
+    mutating func disableUnreadableRecords(in key: String) -> Bool {
+        guard var records = children[key] else { return false }
+        var changed = false
+        for index in records.elements.indices {
+            guard case .object(var fields)? = records.elements[index].opaque,
+                  fields["isEnabled"] != .bool(false) else { continue }
+            fields["isEnabled"] = .bool(false)
+            records.elements[index].opaque = .object(fields)
+            changed = true
+        }
+        children[key] = records
+        return changed
     }
 
     func merging(into known: SettingsJSON) -> SettingsJSON {

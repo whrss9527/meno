@@ -82,6 +82,55 @@ final class RevealStateTests: XCTestCase {
         }
     }
 
+    func testAnActivationThatEndsDuringAHoldRestoresWhenTheHoldEnds() {
+        // A visible item's menu holds the menu bar while a hidden item opens.
+        var state = RevealState()
+        state.hold()
+        state.beginActivation()
+        state.reveal(all: false)
+        XCTAssertNil(state.endActivation())
+        XCTAssertEqual(state.release(), .collapsed)
+        XCTAssertNil(state.release())
+
+        // A new activation meanwhile keeps the first target.
+        state = RevealState()
+        state.hold()
+        state.beginActivation()
+        state.reveal(all: false)
+        _ = state.endActivation()
+        state.beginActivation()
+        state.reveal(all: true)
+        XCTAssertNil(state.release())
+        XCTAssertEqual(state.endActivation(), .collapsed)
+
+        // The person showing items, or folding them, decides instead.
+        state = RevealState()
+        state.hold()
+        state.beginActivation()
+        state.reveal(all: false)
+        _ = state.endActivation()
+        state.reveal(all: false, userInitiated: true)
+        XCTAssertEqual(state.release(), .revealed)
+        state = RevealState()
+        state.hold()
+        state.beginActivation()
+        state.reveal(all: false)
+        _ = state.endActivation()
+        state.collapse()
+        XCTAssertNil(state.release())
+    }
+
+    func testShowingHiddenDuringAMoveKeepsShowAll() {
+        var state = RevealState(visibility: .revealedAll)
+        _ = state.beginLayoutSession()
+        state.reveal(all: false, userInitiated: true)
+        XCTAssertEqual(state.endLayoutSession(), .restore(.revealedAll))
+        XCTAssertEqual(state.visibility, .revealedAll)
+        state.beginActivation()
+        state.reveal(all: false, userInitiated: true)
+        XCTAssertEqual(state.endActivation(), .revealedAll)
+    }
+
     func testUserRevealOverridesTheActivationSnapshotToo() {
         var state = RevealState()
         state.beginActivation()

@@ -28,19 +28,50 @@ final class ShelfController: ObservableObject {
     private var panel: FloatingPanel?
     private var presentedTrigger: RevealTrigger?
     private var hideTask: Task<Void, Never>?
+    /// Set by ``hide(after:)``, as for changed items; cleared when the Shelf
+    /// opens again.
+    private var requestedHideDelay: TimeInterval?
+    private var pointerExitTask: Task<Void, Never>?
+    private var layoutTask: Task<Void, Never>?
+    private var pointerVisited = false
+    private var openMenus = 0
     private var hostingView: NSHostingView<ShelfView>?
     /// Where the pointer was when the Shelf opened.
     private var pointerAnchor: CGFloat?
     private var subscriptions: Set<AnyCancellable> = []
-    private lazy var outsideClickMonitor = GlobalEventMonitor(mask: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-        self?.clickedOutside()
+    private let pointerLocation: () -> NSPoint
+    private let menuIsOpen: () -> Bool
+    private lazy var outsideClickMonitor = GlobalEventMonitor(mask: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+        self?.clickedOutside(event)
+    }
+    private lazy var localMouseMonitor = LocalEventMonitor(mask: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .mouseMoved]) { [weak self] event in
+        guard let self else { return false }
+        if event.type == .mouseMoved { self.pointerMoved() }
+        else if event.window !== self.panel {
+            self.clickedOutside(event)
+        }
+        return false
+    }
+    private lazy var pointerMonitor = GlobalEventMonitor(mask: [.mouseMoved]) { [weak self] _ in
+        self?.pointerMoved()
+    }
+    private lazy var externalKeyMonitor = GlobalEventMonitor(mask: [.keyDown]) { [weak self] event in
+        self?.handleExternalKey(event)
     }
     private lazy var keyMonitor = LocalEventMonitor(mask: [.keyDown]) { [weak self] event in
-        self?.handleKey(event) ?? false
+        guard let self else { return false }
+        if event.window !== self.panel {
+            self.handleExternalKey(event)
+            return false
+        }
+        return self.handleKey(event)
     }
 
-    init(model: AppModel) {
+    init(model: AppModel, pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation },
+         menuIsOpen: @escaping () -> Bool = { WindowCapture.anyMenuOpen() }) {
         self.model = model
+        self.pointerLocation = pointerLocation
+        self.menuIsOpen = menuIsOpen
     }
 
     /// The items in the order the Shelf shows them.
@@ -97,12 +128,15 @@ final class ShelfController: ObservableObject {
     private func present(includeStash: Bool, trigger: RevealTrigger, takesKeyboard: Bool) {
         hideTask?.cancel()
         hideTask = nil
+        requestedHideDelay = nil
         model.quickOpen.hide()
         includesStash = includeStash
         presentedTrigger = trigger
+        typed = ""
+        lastTyped = .distantPast
         // Opened at the pointer, the Shelf stays where it opened while the
         // pointer moves to an item.
-        pointerAnchor = NSEvent.mouseLocation.x
+        pointerAnchor = pointerLocation().x
         if let screen = model.statusBar.screen ?? NSScreen.main {
             // The panel keeps 8 pt from the screen edges; the view adds
             // 24 pt of padding on each side.
@@ -116,22 +150,27 @@ final class ShelfController: ObservableObject {
         keyboardSelection = usesKeyboard ? shownItems.first?.key : nil
         isVisible = true
         layout()
-        Task { [weak self] in
+        pointerVisited = pointerIsInside
+        layoutTask?.cancel()
+        layoutTask = Task { [weak self] in
+            // SwiftUI measures the new content after this turn of the run
+            // loop, and the panel no longer fades in over the first size.
             try? await Task.sleep(nanoseconds: 30_000_000)
+            guard !Task.isCancelled else { return }
             self?.layout()
         }
-        panel.alphaValue = 0
+        panel.alphaValue = 1
         if usesKeyboard {
             panel.makeKeyAndOrderFront(nil)
         } else {
             panel.orderFrontRegardless()
         }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.16
-            panel.animator().alphaValue = 1
-        }
         outsideClickMonitor.start()
+        localMouseMonitor.start()
+        pointerMonitor.start()
+        externalKeyMonitor.start()
         keyMonitor.start()
+        settingsChanged()
         model.recordReveal(trigger: trigger)
         Task { [weak self] in
             await self?.model.inventory.refresh()
@@ -139,13 +178,37 @@ final class ShelfController: ObservableObject {
         }
     }
 
+    func settingsChanged() {
+        pointerExitTask?.cancel()
+        pointerExitTask = nil
+        restartHideTimer()
+    }
+
+    /// Starts the hide timer over, keeping a time the opener asked for.
+    private func restartHideTimer() {
+        hideTask?.cancel()
+        hideTask = nil
+        guard isVisible else { return }
+        if let requestedHideDelay {
+            scheduleHide(after: requestedHideDelay)
+        } else if model.settings.reveal.autoRehide || presentedTrigger == .hover {
+            scheduleHide(after: max(model.settings.reveal.rehideDelay, 0.2))
+        }
+    }
+
     /// Hides the Shelf after a while, unless the pointer is on it then.
+    /// The time holds for this presentation.
     func hide(after seconds: TimeInterval) {
+        requestedHideDelay = seconds
+        scheduleHide(after: seconds)
+    }
+
+    private func scheduleHide(after seconds: TimeInterval) {
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             while let self, self.isVisible, !Task.isCancelled {
-                if let panel = self.panel, panel.frame.contains(NSEvent.mouseLocation) {
+                if self.pointerIsInside || self.openMenus > 0 || self.model.reveal.isHolding || self.menuIsOpen() {
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     continue
                 }
@@ -158,6 +221,10 @@ final class ShelfController: ObservableObject {
     func hide() {
         hideTask?.cancel()
         hideTask = nil
+        pointerExitTask?.cancel()
+        pointerExitTask = nil
+        layoutTask?.cancel()
+        layoutTask = nil
         guard isVisible else { return }
         // Items the person had in front of them count as seen, unless the
         // Shelf only opened because they changed.
@@ -168,18 +235,11 @@ final class ShelfController: ObservableObject {
         hoveredKey = nil
         keyboardSelection = nil
         outsideClickMonitor.stop()
+        localMouseMonitor.stop()
+        pointerMonitor.stop()
+        externalKeyMonitor.stop()
         keyMonitor.stop()
-        guard let panel else { return }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.12
-            panel.animator().alphaValue = 0
-        }, completionHandler: {
-            MainActor.assumeIsolated {
-                if !self.isVisible {
-                    panel.orderOut(nil)
-                }
-            }
-        })
+        panel?.orderOut(nil)
     }
 
     func open(_ item: MenuBarItem, secondary: Bool) {
@@ -195,8 +255,11 @@ final class ShelfController: ObservableObject {
     /// and Tab pick an item, typing the start of its name picks it too, and
     /// Return opens it (⌘Return for its secondary menu).
     private func handleKey(_ event: NSEvent) -> Bool {
-        // Keys typed into Settings or Quick Open are not for the Shelf.
+        // Keys typed into Settings or Quick Open do not pick items here;
+        // Escape there goes to handleExternalKey.
         guard isVisible, let panel, event.window === panel else { return false }
+        guard openMenus == 0 else { return false }
+        restartHideTimer()
         switch event.keyCode {
         case 0x35: // escape
             hide()
@@ -248,15 +311,55 @@ final class ShelfController: ObservableObject {
         keyboardSelection = items[(index + delta + items.count) % items.count].key
     }
 
-    private func clickedOutside() {
-        guard let panel, isVisible else { return }
-        if !panel.frame.contains(NSEvent.mouseLocation) {
+    func clickedOutside(_ event: NSEvent? = nil) {
+        guard let panel, isVisible, openMenus == 0 else { return }
+        let location = pointerLocation()
+        let point = ScreenGeometry.quartzPoint(fromCocoa: location)
+        let primary = event?.type != .rightMouseDown && event?.type != .otherMouseDown
+            && event?.modifierFlags.contains(.control) != true
+        // Menu bar buttons act on mouse up. Closing the Shelf on mouse down
+        // would let the same click open it again.
+        if primary {
+            if model.statusBar.toggleFrame?.contains(point) == true { return }
+            if model.settings.groups.contains(where: { model.statusBar.groupIconFrame($0.id)?.contains(location) == true }) { return }
+            if model.settings.reveal.onEmptyAreaClick, model.statusBar.ownFrames.contains(where: { $0.contains(point) }) { return }
+        }
+        if !panel.frame.contains(location) {
             hide()
+        }
+    }
+
+    func handleExternalKey(_ event: NSEvent) {
+        guard isVisible, event.keyCode == 0x35, openMenus == 0, !menuIsOpen() else { return }
+        hide()
+    }
+
+    private var pointerIsInside: Bool {
+        let location = pointerLocation()
+        return panel?.frame.contains(location) == true || ScreenGeometry.isInMenuBar(cocoa: location)
+    }
+
+    private func pointerMoved() {
+        guard isVisible, model.settings.reveal.rehideOnMouseExit || presentedTrigger == .hover else { return }
+        if pointerIsInside {
+            pointerVisited = true
+            pointerExitTask?.cancel()
+            pointerExitTask = nil
+            return
+        }
+        guard pointerVisited, pointerExitTask == nil else { return }
+        pointerExitTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.pointerExitTask = nil
+            if !self.pointerIsInside, self.openMenus == 0, !self.model.reveal.isHolding, !self.menuIsOpen() { self.hide() }
         }
     }
 
     private func makePanel() -> FloatingPanel {
         let panel = FloatingPanel(level: .statusBar)
+        panel.animationBehavior = .none
+        panel.acceptsMouseMovedEvents = true
         let view = FirstMouseHostingView(rootView: ShelfView(model: model, shelf: self, inventory: model.inventory, images: model.images, changes: model.changes))
         panel.contentView = view
         self.panel = panel
@@ -267,6 +370,10 @@ final class ShelfController: ObservableObject {
             .debounce(for: .milliseconds(30), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
+                    if let self, self.panel?.allowsKey == true,
+                       !self.shownItems.contains(where: { $0.key == self.keyboardSelection }) {
+                        self.keyboardSelection = self.shownItems.first?.key
+                    }
                     self?.layout()
                 }
             }
@@ -278,6 +385,26 @@ final class ShelfController: ObservableObject {
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.layout()
+                }
+            }
+            .store(in: &subscriptions)
+        for (name, began) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            NotificationCenter.default.publisher(for: name)
+                .sink { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.openMenus = began ? self.openMenus + 1 : max(self.openMenus - 1, 0)
+                    }
+                }
+                .store(in: &subscriptions)
+        }
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .sink { [weak self] notification in
+                MainActor.assumeIsolated {
+                    guard let self, self.isVisible, self.model.settings.reveal.rehideOnFocusChange,
+                          let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                          app.processIdentifier != AppInfo.ownPID else { return }
+                    self.hide()
                 }
             }
             .store(in: &subscriptions)
@@ -308,7 +435,7 @@ final class ShelfController: ObservableObject {
         case .center:
             x = screen.frame.midX - size.width / 2
         case .pointer:
-            x = (pointerAnchor ?? NSEvent.mouseLocation.x) - size.width / 2
+            x = (pointerAnchor ?? pointerLocation().x) - size.width / 2
         }
         x = min(max(x, screen.frame.minX + 8), screen.frame.maxX - size.width - 8)
         let frame = NSRect(x: x, y: menuBarBottom - size.height - 6, width: size.width, height: size.height)

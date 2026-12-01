@@ -16,8 +16,10 @@ public struct SettingsImport: Sendable {
         settings.onboardingCompleted = true
         let (rules, turnedOff) = settings.rules.disablingCommands()
         settings.rules = rules
+        // A later version may read these rules, and they may run commands.
+        let turnedOffUnreadable = settings.disableUnreadableRules()
         self.settings = settings
-        turnedOffCommands = turnedOff
+        turnedOffCommands = turnedOff || turnedOffUnreadable
     }
 
     /// The name of the copy of the current settings kept when importing at

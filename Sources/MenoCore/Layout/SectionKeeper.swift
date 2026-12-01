@@ -121,6 +121,12 @@ public struct SectionKeeper: Sendable {
                     pending.remove(key)
                 } else if putBacks[key, default: 0] < Self.putBackLimit {
                     misplaced.append(Misplacement(key: key, found: found, belongs: remembered.section))
+                } else if let section = before?.section, section != found {
+                    // Meno no longer puts the item back, so this move in the
+                    // menu bar was made on purpose.
+                    pending.remove(key)
+                    remember(found, for: key, at: date)
+                    continue
                 }
                 touch(key, at: date)
                 continue

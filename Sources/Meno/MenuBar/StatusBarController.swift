@@ -36,13 +36,14 @@ final class StatusBarController: NSObject {
     private(set) var toggle: NSStatusItem?
     var hiddenDivider: NSStatusItem?
     var stashDivider: NSStatusItem?
-    private var spacers: [SpacerGroup: [NSStatusItem]] = [:]
+    private(set) var spacers: [SpacerGroup: [NSStatusItem]] = [:]
     /// The icons of item groups.
     private var groupItems: [UUID: NSStatusItem] = [:]
     private(set) var state = BarState()
     /// Invalidates scans that overlap a divider or display transition.
     private(set) var layoutGeneration: UInt64 = 0
     private var applyTask: Task<Void, Never>?
+    private var applyGeneration: UInt64 = 0
     /// When the state was last applied; the menu bar takes a moment to
     /// follow.
     private var appliedAt = Date.distantPast
@@ -361,6 +362,7 @@ final class StatusBarController: NSObject {
 
     func apply(_ newState: BarState) {
         layoutGeneration &+= 1
+        applyGeneration &+= 1
         state = newState
         appliedAt = Date()
         applyTask?.cancel()
@@ -369,9 +371,7 @@ final class StatusBarController: NSObject {
         case .wide:
             applyWide()
         case .stepped:
-            applyTask = Task { [weak self] in
-                await self?.applyStepped()
-            }
+            applyStepped()
         }
         refreshAppearance()
     }
@@ -457,7 +457,7 @@ final class StatusBarController: NSObject {
         toggle?.length = zenPushesVisibleItems ? wide : toggleLength
     }
 
-    private func applyStepped() async {
+    private func applyStepped() {
         let widths = ScreenGeometry.screenWidths
         let unit = CGFloat(CollapseMetrics.steppedUnit(screenWidths: widths))
         let count = CollapseMetrics.steppedSpacerCount(screenWidths: widths)
@@ -490,11 +490,15 @@ final class StatusBarController: NSObject {
             growing.append(toggle)
             growing += ensureSpacers(.zen, count: count, next: Name.toggle, item: toggle, onLeft: true)
         }
-        await ramp(growing, to: unit)
+        guard growing.contains(where: { $0.length != unit }) else { return }
+        let generation = applyGeneration
+        applyTask = Task { [weak self] in
+            await self?.ramp(growing, to: unit, generation: generation)
+        }
     }
 
-    private func ramp(_ items: [NSStatusItem], to target: CGFloat) async {
-        guard !items.isEmpty else { return }
+    private func ramp(_ items: [NSStatusItem], to target: CGFloat, generation: UInt64) async {
+        guard !Task.isCancelled, generation == applyGeneration, !items.isEmpty else { return }
         // Longer items (left by the wide engine or a wider screen) would be
         // dropped from the menu bar, so they shrink at once.
         for item in items where item.length > target {
@@ -503,7 +507,7 @@ final class StatusBarController: NSObject {
         var lengths = items.map { max($0.length, 0) }
         let increment = CGFloat(CollapseMetrics.steppedIncrement)
         while lengths.contains(where: { $0 < target }) {
-            if Task.isCancelled { return }
+            guard !Task.isCancelled, generation == applyGeneration else { return }
             for index in items.indices where lengths[index] < target {
                 lengths[index] = min(lengths[index] + increment, target)
                 items[index].length = lengths[index]

@@ -235,6 +235,12 @@ final class LayoutKeeper {
             if model.settings.general.keepsSections {
                 waiting[key] = misplacement
             }
+        } catch ItemMover.MoveError.busy, ItemMover.MoveError.personBusy {
+            // Another move or the person's activity held it up, which does
+            // not count toward giving up on the item.
+            retryAfter[key] = Date().addingTimeInterval(10)
+            waiting[key] = misplacement
+            Log.move.info("Putting \(key.rawValue, privacy: .public) back waits for the menu bar to be free")
         } catch {
             failedAttempts[key, default: 0] += 1
             retryAfter[key] = Date().addingTimeInterval(10)

@@ -288,9 +288,9 @@ struct LayoutPane: View {
                             insertionMarker(in: section, at: index).offset(x: -5)
                         }
                         .overlay(alignment: .trailing) {
-                            if index == items.count - 1 {
-                                insertionMarker(in: section, at: items.count).offset(x: 5)
-                            }
+                            // After the last item, or at the end of a row
+                            // when the pointer is on that row.
+                            insertionMarker(in: section, at: index + 1, atRowEnd: index < items.count - 1).offset(x: 5)
                         }
                     }
                 }
@@ -346,8 +346,8 @@ struct LayoutPane: View {
 
     /// Marks the drop position without moving neighbouring items.
     @ViewBuilder
-    private func insertionMarker(in section: ItemSection, at gap: Int) -> some View {
-        if dropTarget == LaneDropTarget(section: section, gap: gap) {
+    private func insertionMarker(in section: ItemSection, at gap: Int, atRowEnd: Bool = false) -> some View {
+        if dropTarget == LaneDropTarget(section: section, gap: gap, atRowEnd: atRowEnd) {
             Capsule()
                 .fill(Color.accentColor)
                 .frame(width: 3)
@@ -432,6 +432,9 @@ struct LayoutPane: View {
 private struct LaneDropTarget: Equatable {
     let section: ItemSection
     let gap: Int
+    /// The marker goes at the end of the row before the gap instead of the
+    /// start of the next row.
+    var atRowEnd = false
 }
 
 /// Where the items of a lane are drawn.
@@ -494,7 +497,9 @@ private struct LaneDropDelegate: DropDelegate {
             movable: items.map(\.isMovable),
             draggedIndex: items.firstIndex { $0.key == draggedKey }
         )
-        let landing = gap.map { LaneDropTarget(section: section, gap: $0) }
+        let landing = gap.map {
+            LaneDropTarget(section: section, gap: $0, atRowEnd: LaneDrop.marksRowEnd($0, at: point, frames: itemFrames))
+        }
         if landing != target {
             target = landing
         }

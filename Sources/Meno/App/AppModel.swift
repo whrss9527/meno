@@ -259,6 +259,7 @@ final class AppModel: ObservableObject {
         }
         if old.reveal != new.reveal {
             reveal.settingsChanged()
+            shelf.settingsChanged()
         }
         if old.hotkeys != new.hotkeys || old.itemHotkeys != new.itemHotkeys {
             registerHotkeys()

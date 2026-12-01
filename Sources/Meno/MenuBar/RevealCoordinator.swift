@@ -144,9 +144,13 @@ final class RevealCoordinator: ObservableObject {
     }
 
     func release() {
-        state.release()
+        let restore = state.release()
         if holds == 0 {
             scheduleRehide()
+        }
+        // An activation that ended during this hold folds back now.
+        if let restore {
+            scheduleRehide(after: 0.8, force: restore == .collapsed)
         }
     }
 
@@ -271,29 +275,63 @@ final class RevealCoordinator: ObservableObject {
         }
     }
 
+    /// Shows `section` too during an activation that began for a section
+    /// showing less, without starting another activation.
+    func extendActivation(to section: ItemSection) {
+        guard state.activations > 0, section != .visible else { return }
+        reveal(all: section == .stash, trigger: .activation)
+    }
+
     /// Ends a reveal started with ``revealForActivation(of:)`` once the
     /// app that owns `pid` no longer shows a menu or popover.
     func endActivation(watching pid: pid_t) {
         Task { [weak self] in
             guard let self else { return }
-            let start = Date()
-            var sawPopup = false
-            while Date().timeIntervalSince(start) < 300 {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                let open = WindowCapture.hasOpenPopup(ownedBy: pid, menuBarStrips: ScreenGeometry.menuBarStrips)
-                    || WindowCapture.anyMenuOpen()
-                if open {
-                    sawPopup = true
-                } else if sawPopup || Date().timeIntervalSince(start) > 2.5 {
-                    break
-                }
-            }
+            await self.waitForMenuToClose(ownedBy: pid)
             let restore = self.state.endActivation()
             if self.zenLifts == 0, self.model.isZenActive { self.apply() }
             if self.holds == 0 { self.scheduleRehide() }
             guard let restore else { return }
             // A reveal that only served to open the item always folds back.
             self.scheduleRehide(after: 0.8, force: restore == .collapsed)
+        }
+    }
+
+    func endActivation() {
+        let restore = state.endActivation()
+        if zenLifts == 0, model.isZenActive { apply() }
+        if restore == .collapsed { collapse(trigger: .activation) }
+        else if holds == 0 {
+            if restore == .revealed, visibility == .revealedAll {
+                state.collapse()
+                state.reveal(all: false)
+                apply()
+                model.inventory.scheduleRefresh(after: 0.45)
+            }
+            scheduleRehide()
+        }
+    }
+
+    func holdUntilMenuCloses(ownedBy pid: pid_t) {
+        hold()
+        Task { [weak self] in
+            guard let self else { return }
+            await self.waitForMenuToClose(ownedBy: pid)
+            self.release()
+        }
+    }
+
+    private func waitForMenuToClose(ownedBy pid: pid_t) async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        var sawPopup = false
+        while clock.now - start < .seconds(300) {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            let open = WindowCapture.hasOpenPopup(ownedBy: pid, menuBarStrips: ScreenGeometry.menuBarStrips)
+                || WindowCapture.anyMenuOpen()
+            if open { sawPopup = true }
+            else if sawPopup || clock.now - start > .milliseconds(2500) { return }
         }
     }
 

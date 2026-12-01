@@ -31,5 +31,13 @@ swiftc -parse-as-library -module-name Meno -I "$BIN/Modules" \
   -framework CoreAudio -framework CoreMediaIO -framework IOKit \
   -framework ServiceManagement -o "$APP/Contents/MacOS/Driver"
 codesign --force --sign - "$APP"
-"$APP/Contents/MacOS/Driver" "$WORK/storage" exercise
-"$APP/Contents/MacOS/Driver" "$WORK/storage" restart
+phases=(exercise restart shelf toggles)
+if [[ "$#" -gt 0 ]]; then phases=("$@"); fi
+for phase in "${phases[@]}"; do
+  case "$phase" in
+    exercise|restart) storage="$WORK/storage" ;;
+    shelf|toggles) storage="$WORK/$phase-storage" ;;
+    *) echo "Unknown lifecycle phase: $phase" >&2; exit 1 ;;
+  esac
+  "$APP/Contents/MacOS/Driver" "$storage" "$phase"
+done

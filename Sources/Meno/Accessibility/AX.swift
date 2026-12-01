@@ -107,14 +107,14 @@ enum AX {
     /// Performs an action off the main thread.
     ///
     /// Opening a menu keeps the target app busy until the menu closes, so the
-    /// call usually ends with `.cannotComplete` after the timeout even though
-    /// it worked. Both results count as success.
-    static func perform(_ action: String, on element: AXUIElement, timeout: Float = 0.6) async -> Bool {
+    /// call often ends with `.cannotComplete` after the timeout even though it
+    /// worked. Callers treat it like `.success`.
+    static func perform(_ action: String, on element: AXUIElement, timeout: Float = 0.6) async -> AXError {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 AXUIElementSetMessagingTimeout(element, timeout)
                 let result = AXUIElementPerformAction(element, action as CFString)
-                continuation.resume(returning: result == .success || result == .cannotComplete)
+                continuation.resume(returning: result)
             }
         }
     }

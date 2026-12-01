@@ -15,12 +15,16 @@ public struct MenuBarScanGate: Sendable {
     }
     public typealias Snapshot = Set<Window>
     private var completed: Snapshot?
+    private var completedAt: ContinuousClock.Instant?
     public init() {}
-    public func needsScan(_ snapshot: Snapshot?) -> Bool {
-        guard let snapshot, let completed else { return true }
+    public func needsScan(_ snapshot: Snapshot?, at now: ContinuousClock.Instant = ContinuousClock().now) -> Bool {
+        // Unmoved windows can still hide changed Accessibility items, so a
+        // full scan periodically retries items that were missing.
+        guard let snapshot, let completed, let completedAt, now - completedAt < .seconds(120) else { return true }
         return snapshot != completed
     }
-    public mutating func scanned(before: Snapshot?, after: Snapshot?) {
+    public mutating func scanned(before: Snapshot?, after: Snapshot?, at now: ContinuousClock.Instant = ContinuousClock().now) {
         completed = before == after ? after : nil
+        completedAt = completed == nil ? nil : now
     }
 }

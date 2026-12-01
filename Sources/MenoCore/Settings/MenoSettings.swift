@@ -75,9 +75,12 @@ public struct MenoSettings: Codable, Equatable, Sendable {
     public static func decode(from data: Data) throws -> MenoSettings {
         var settings = try TolerantJSON.decode(MenoSettings.self, from: data, defaults: MenoSettings(), mergeDisjointObjects: true)
         let decoder = TolerantJSON.makeDecoder()
-        let original = try decoder.decode(SettingsJSON.self, from: data)
-        let known = try decoder.decode(SettingsJSON.self, from: TolerantJSON.makeEncoder().encode(settings))
-        settings.preservedFields = SettingsPreservation(original: original, known: known)
+        // Fields kept for later versions must not make the settings
+        // unreadable when one holds a value they cannot represent.
+        if let original = try? decoder.decode(SettingsJSON.self, from: data),
+           let known = try? decoder.decode(SettingsJSON.self, from: TolerantJSON.makeEncoder().encode(settings)) {
+            settings.preservedFields = SettingsPreservation(original: original, known: known)
+        }
         return settings
     }
 
@@ -105,6 +108,12 @@ public struct MenoSettings: Codable, Equatable, Sendable {
             throw ImportError.notSettings
         }
         return try decode(from: data)
+    }
+
+    /// Turns off the rules this version cannot read, kept for a later one,
+    /// and returns whether one of them was on.
+    mutating func disableUnreadableRules() -> Bool {
+        preservedFields.disableUnreadableRecords(in: "rules")
     }
 
     /// Encodes settings as pretty-printed JSON with stable key order.

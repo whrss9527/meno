@@ -39,6 +39,23 @@ final class CommandObservationRuleTests: XCTestCase {
         XCTAssertEqual(evaluator.update(rules: [rule], context: state(nil)), [.deactivated(rule)])
     }
 
+    func testAnEditedRuleStillAppliesAtOnceAfterUnknownTime() {
+        var rule = AutomationRule(name: "Fixture", conditions: [.commandSucceeds(command: command)], action: .zen)
+        rule.minimumDuration = 30
+        var evaluator = RuleEvaluator()
+        let start = Date(timeIntervalSince1970: 100)
+        _ = evaluator.update(rules: [rule], context: state(true), now: start)
+        XCTAssertEqual(evaluator.update(rules: [rule], context: state(true), now: start + 30), [.activated(rule)])
+        var edited = rule
+        edited.action = .collapse
+        evaluator.forget(rule.id)
+        XCTAssertEqual(evaluator.update(rules: [edited], context: state(nil), now: start + 31), [])
+        XCTAssertNil(evaluator.nextChange(rules: [edited]))
+        XCTAssertEqual(evaluator.update(rules: [edited], context: state(true), now: start + 40), [.activated(edited)])
+        // Once applied, later changes wait again.
+        XCTAssertEqual(evaluator.update(rules: [edited], context: state(false), now: start + 41), [])
+    }
+
     func testUnknownTimeCannotCompleteAnActivationOrDeactivationDelay() {
         var rule = AutomationRule(name: "Fixture", conditions: [.commandSucceeds(command: command)], action: .zen)
         rule.minimumDuration = 10
