@@ -10,7 +10,7 @@ cleanup() {
 }
 trap cleanup EXIT
 cd "$ROOT"
-swift build > "$WORK/build.log" 2>&1
+swift build > "$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
 BIN="$(swift build --show-bin-path)"
 swiftc -parse-as-library -I "$BIN/Modules" \
   Sources/Meno/Support/{AppInfo,Log,SingleInstance}.swift \

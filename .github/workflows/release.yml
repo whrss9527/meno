@@ -3,8 +3,8 @@ name: Release
 # Publishes a version with the shared release workflow in whrss9527/frit:
 # builds the universal app, signs it with the Developer ID certificate and
 # has Apple notarize it when the repository secrets are set (see Frit's
-# docs/release.md), staples the ticket, and uploads Meno.zip and
-# SHA256SUMS.txt. The notes come from .github/releases/<tag>.md.
+# docs/release.md), staples the ticket, and uploads Meno.zip, Meno.dmg
+# and SHA256SUMS.txt. The notes come from .github/releases/<tag>.md.
 #
 # Push a v* tag, or run this workflow with a version; the tag is then
 # created at the selected commit. Tick "dry run" to only build and check.
